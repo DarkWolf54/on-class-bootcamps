@@ -1,0 +1,39 @@
+server:
+  port: 9097
+
+spring:
+  application:
+    name: on-class-bootcamps
+
+  r2dbc:
+    url: r2dbc:postgresql://localhost:5434/on-class-bootcamps-db
+    username: postgres
+    password: password
+
+  liquibase:
+    url: jdbc:postgresql://localhost:5434/on-class-bootcamps-db
+    user: postgres
+    password: password
+    enabled: true
+    change-log: classpath:db/changelog/db.changelog-master.xml
+
+  webflux:
+    base-path: /on-class-bootcamps
+
+microservices:
+  capacities:
+    url: http://localhost:9098/on-class-capacities
+
+resilience4j:
+  retry:
+    instances:
+      capacityService:
+        max-attempts: 3
+        wait-duration: 2s
+  circuitbreaker:
+    instances:
+      capacityService:
+        sliding-window-size: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
