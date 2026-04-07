@@ -1,8 +1,11 @@
 package com.training.on_class.infrastructure.adapters.external.adapter;
 
 import com.training.on_class.domain.exceptions.BusinessException;
+import com.training.on_class.domain.model.Capacity;
+import com.training.on_class.domain.model.Technology;
 import com.training.on_class.domain.ports.outbound.ICapacityServicePort;
 import com.training.on_class.infrastructure.adapters.external.dto.AdapterSuccessResponse;
+import com.training.on_class.infrastructure.adapters.external.dto.CapacityAdapterDto;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.github.resilience4j.reactor.circuitbreaker.operator.CircuitBreakerOperator;
@@ -70,5 +73,51 @@ public class CapacityExternalAdapter implements ICapacityServicePort {
         }
 
         return Mono.error(new BusinessException("El servicio de validación de capacidades no está disponible en este momento. Intente más tarde."));
+    }
+
+    @Override
+    public Mono<List<Capacity>> getCapacitiesByIds(List<Long> capacityIds) {
+        if (capacityIds == null || capacityIds.isEmpty()) {
+            return Mono.just(List.of());
+        }
+
+        String idsParam = capacityIds.stream()
+          .map(String::valueOf)
+          .collect(Collectors.joining(","));
+
+        log.info("Llamando al MS de Capacidades para obtener datos completos de los IDs: {}", idsParam);
+
+        return capacityWebClient.get()
+          .uri(uriBuilder -> uriBuilder
+            .path("/api/v1/capacities/search") // ⚠️ Asegúrate de crear este endpoint en el otro MS
+            .queryParam("ids", idsParam)
+            .build())
+          .retrieve()
+          .bodyToMono(new ParameterizedTypeReference<AdapterSuccessResponse<List<CapacityAdapterDto>>>() {})
+          .map(AdapterSuccessResponse::getData)
+          // Transformamos los DTOs recibidos a nuestros Modelos de Dominio
+          .map(dtos -> dtos.stream()
+            .map(dto -> {
+                List<Technology> domainTechnologies = dto.technologies().stream()
+                  .map(techDto -> new Technology(techDto.id(), techDto.name()))
+                  .toList();
+                return new Capacity(dto.id(), dto.name(), domainTechnologies);
+            })
+            .toList())
+          .transformDeferred(RetryOperator.of(retry))
+          .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
+          .onErrorResume(ex -> handleFetchFailed(idsParam, ex));
+    }
+
+    private Mono<List<Capacity>> handleFetchFailed(String idsParam, Throwable ex) {
+        if (ex instanceof WebClientResponseException webEx) {
+            log.error("Error HTTP {} del MS de Capacidades al obtener información de IDs {}. Respuesta: {}",
+              webEx.getStatusCode(), idsParam, webEx.getResponseBodyAsString(), ex);
+        } else {
+            log.error("Fallo de conexión o timeout con MS de Capacidades al obtener información de IDs {}. Causa: {}",
+              idsParam, ex.getMessage(), ex);
+        }
+
+        return Mono.error(new BusinessException("Error al obtener la información de las capacidades asociadas."));
     }
 }
